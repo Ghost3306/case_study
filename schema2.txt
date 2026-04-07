@@ -1,0 +1,284 @@
+# Inventory Management Database Schema Design
+
+## 1. Companies Table
+
+```sql
+CREATE TABLE companies (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    name VARCHAR(255) NOT NULL,
+    email VARCHAR(255),
+    phone VARCHAR(20),
+    address TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+```
+
+Purpose:
+
+* Stores company details.
+* One company can own multiple warehouses.
+
+---
+
+## 2. Warehouses Table
+
+```sql
+CREATE TABLE warehouses (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    company_id INT NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    code VARCHAR(50) UNIQUE,
+    address TEXT,
+    city VARCHAR(100),
+    state VARCHAR(100),
+    country VARCHAR(100),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (company_id) REFERENCES companies(id)
+);
+```
+
+Purpose:
+
+* Each warehouse belongs to one company.
+* A company can have multiple warehouses.
+
+---
+
+## 3. Products Table
+
+```sql
+CREATE TABLE products (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    company_id INT NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    sku VARCHAR(100) NOT NULL UNIQUE,
+    description TEXT,
+    price DECIMAL(10,2) NOT NULL,
+    product_type ENUM('single', 'bundle') DEFAULT 'single',
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (company_id) REFERENCES companies(id)
+);
+```
+
+Purpose:
+
+* Stores all products.
+* SKU is globally unique.
+* product_type identifies normal products and bundles.
+
+---
+
+## 4. Inventory Table
+
+```sql
+CREATE TABLE inventory (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    product_id INT NOT NULL,
+    warehouse_id INT NOT NULL,
+    quantity INT NOT NULL DEFAULT 0,
+    reorder_level INT DEFAULT 0,
+    max_capacity INT,
+    last_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (product_id) REFERENCES products(id),
+    FOREIGN KEY (warehouse_id) REFERENCES warehouses(id),
+    UNIQUE(product_id, warehouse_id)
+);
+```
+
+Purpose:
+
+* Stores stock quantity for each product in each warehouse.
+* Same product can exist in multiple warehouses.
+* Unique constraint prevents duplicate inventory rows for same product and warehouse.
+
+---
+
+## 5. Inventory Transactions Table
+
+```sql
+CREATE TABLE inventory_transactions (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    inventory_id INT NOT NULL,
+    product_id INT NOT NULL,
+    warehouse_id INT NOT NULL,
+    transaction_type ENUM('stock_in', 'stock_out', 'adjustment', 'transfer_in', 'transfer_out') NOT NULL,
+    quantity_changed INT NOT NULL,
+    quantity_before INT NOT NULL,
+    quantity_after INT NOT NULL,
+    reference_type VARCHAR(100),
+    reference_id INT,
+    notes TEXT,
+    created_by INT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (inventory_id) REFERENCES inventory(id),
+    FOREIGN KEY (product_id) REFERENCES products(id),
+    FOREIGN KEY (warehouse_id) REFERENCES warehouses(id)
+);
+```
+
+Purpose:
+
+* Tracks every inventory change.
+* Maintains history of stock increases, decreases, transfers, and manual adjustments.
+* Useful for auditing and reporting.
+
+---
+
+## 6. Suppliers Table
+
+```sql
+CREATE TABLE suppliers (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    name VARCHAR(255) NOT NULL,
+    email VARCHAR(255),
+    phone VARCHAR(20),
+    address TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+```
+
+Purpose:
+
+* Stores supplier information.
+
+---
+
+## 7. Supplier Products Table
+
+```sql
+CREATE TABLE supplier_products (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    supplier_id INT NOT NULL,
+    product_id INT NOT NULL,
+    supplier_sku VARCHAR(100),
+    supplier_price DECIMAL(10,2),
+    lead_time_days INT,
+    minimum_order_quantity INT DEFAULT 1,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (supplier_id) REFERENCES suppliers(id),
+    FOREIGN KEY (product_id) REFERENCES products(id),
+    UNIQUE(supplier_id, product_id)
+);
+```
+
+Purpose:
+
+* Many-to-many relationship between suppliers and products.
+* One supplier can provide many products.
+* One product can have multiple suppliers.
+
+---
+
+## 8. Product Bundles Table
+
+```sql
+CREATE TABLE product_bundles (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    bundle_product_id INT NOT NULL,
+    child_product_id INT NOT NULL,
+    quantity_required INT NOT NULL DEFAULT 1,
+
+    FOREIGN KEY (bundle_product_id) REFERENCES products(id),
+    FOREIGN KEY (child_product_id) REFERENCES products(id),
+    UNIQUE(bundle_product_id, child_product_id)
+);
+```
+
+Purpose:
+
+* Stores which products belong inside a bundle.
+* Example: A laptop combo bundle may include laptop, mouse, and bag.
+
+---
+
+# Relationships
+
+* One company → Many warehouses
+* One company → Many products
+* One warehouse → Many inventory records
+* One product → Many inventory records
+* One supplier → Many products
+* One product → Many suppliers
+* One bundle product → Many child products
+* One inventory record → Many inventory transactions
+
+---
+
+# Important Indexes
+
+```sql
+CREATE INDEX idx_warehouse_company ON warehouses(company_id);
+CREATE INDEX idx_product_company ON products(company_id);
+CREATE INDEX idx_inventory_product ON inventory(product_id);
+CREATE INDEX idx_inventory_warehouse ON inventory(warehouse_id);
+CREATE INDEX idx_transaction_inventory ON inventory_transactions(inventory_id);
+CREATE INDEX idx_transaction_product ON inventory_transactions(product_id);
+CREATE INDEX idx_supplier_product_supplier ON supplier_products(supplier_id);
+CREATE INDEX idx_supplier_product_product ON supplier_products(product_id);
+```
+
+-- Reason:
+
+-- * Improves lookup speed for warehouses by company.
+-- * Improves product and inventory searches.
+-- * Improves reporting for transaction history.
+
+-- ---
+
+-- # Constraints and Design Decisions
+
+-- 1. SKU is unique globally because product SKUs should not repeat.
+
+-- 2. Inventory table uses a unique constraint on (product_id, warehouse_id) so duplicate stock records are not created.
+
+-- 3. Inventory history is stored separately in inventory_transactions instead of overwriting quantity values.
+
+-- 4. Bundles are modeled using a separate table because one bundle can contain multiple products.
+
+-- 5. Supplier relationship is many-to-many because multiple suppliers can sell the same product.
+
+-- 6. Decimal type is used for price to avoid floating point rounding errors.
+
+-- ---
+
+-- # Missing Requirements / Questions for Product Team
+
+-- 1. Should SKU be unique globally or only unique within a company?
+
+-- 2. Can warehouses transfer stock directly between each other?
+
+-- 3. Should inventory allow negative quantity values?
+
+-- 4. Should bundle inventory automatically reduce child product inventory?
+
+-- 5. Can a bundle contain another bundle?
+
+-- 6. Do suppliers belong to a specific company, or can the same supplier serve multiple companies?
+
+-- 7. Do we need purchase orders and supplier invoices?
+
+-- 8. Should products support categories, brands, images, or tags?
+
+-- 9. Should warehouses support sections, shelves, or bin locations?
+
+-- 10. Should inventory transactions track the user who made the change?
+
+-- 11. Do we need soft delete fields like deleted_at instead of permanently deleting data?
+
+-- 12. Should products have expiry dates, batch numbers, or serial numbers?
+
+-- 13. Should we support multiple currencies for prices?
+
+-- 14. Do we need alerts for low stock or reorder levels?
+
+-- 15. Can the same product have different prices in different warehouses or companies?
